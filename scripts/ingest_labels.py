@@ -22,7 +22,9 @@ BATCH = 100
 
 
 def rest(base, key, method, path, body=None, prefer=None):
-    headers = {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    headers = {"apikey": key, "Content-Type": "application/json"}
+    if not key.startswith("sb_"):  # legacy service_role keys are JWTs; new sb_secret_ keys go in apikey only
+        headers["Authorization"] = f"Bearer {key}"
     if prefer:
         headers["Prefer"] = prefer
     data = json.dumps(body).encode() if body is not None else None

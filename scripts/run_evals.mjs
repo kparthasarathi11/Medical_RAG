@@ -17,6 +17,7 @@ import { parseCsv, toCsv } from '../lib/csv.mjs';
 import { createDb } from '../lib/supabase.mjs';
 import { groqChat } from '../lib/groq.mjs';
 import { createPipeline } from '../lib/pipeline.mjs';
+import { parseJsonLoose } from '../lib/json.mjs';
 import { judgeMessages } from '../lib/prompts.mjs';
 import { scoreRow, summarize } from '../lib/scoring.mjs';
 import { DEFAULT_MODEL, PROMPT_VERSION } from '../lib/config.mjs';
@@ -111,7 +112,7 @@ async function run() {
           json: true,
           maxTokens: 200,
         });
-        const j = JSON.parse(raw);
+        const j = parseJsonLoose(raw);
         jc = Boolean(j.correct);
         jf = Boolean(j.faithful);
         jr = String(j.reason ?? '').slice(0, 300);

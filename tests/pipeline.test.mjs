@@ -147,6 +147,12 @@ test('persist:false (evals) writes nothing', async () => {
   assert.equal(r._chunks.length, 1);
 });
 
+test('model reply wrapped in code fences still parses', async () => {
+  const { pipeline } = harness({ answer: '```json\n' + JSON.stringify(good) + '\n```' });
+  const r = await pipeline.ask('What is the boxed warning on warfarin?');
+  assert.equal(r.answer_type, 'answered');
+});
+
 test('input validation', async () => {
   const { pipeline } = harness({ answer: good });
   await assert.rejects(() => pipeline.ask('   '), UserError);
@@ -179,6 +185,12 @@ test('supabase client: headers, rpc body, errors', async () => {
   assert.match(seen[2].url, /safety_inbox\?id=eq\.11111111-1111-1111-1111-111111111111&status=eq\.new$/);
   await assert.rejects(() => db.request('/boom'), /500/);
   assert.throws(() => createDb({ url: '', serviceKey: '' }));
+  const seen2 = [];
+  const f2 = async (u, init) => { seen2.push(init.headers); return { ok: true, status: 200, text: async () => '[]' }; };
+  await createDb({ url: 'https://x.supabase.co', serviceKey: 'sb_secret_abc', fetchImpl: f2 }).request('/t');
+  await createDb({ url: 'https://x.supabase.co', serviceKey: 'eyJhbGciOi', fetchImpl: f2 }).request('/t');
+  assert.equal(seen2[0].Authorization, undefined);
+  assert.equal(seen2[1].Authorization, 'Bearer eyJhbGciOi');
 });
 
 test('groq client: retries 429 then succeeds; 400 does not retry; json mode flag', async () => {
@@ -190,10 +202,16 @@ test('groq client: retries 429 then succeeds; 400 does not retry; json mode flag
     if (n === 1) return { ok: false, status: 429, headers: { get: () => '0' }, text: async () => 'slow down' };
     return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"ok":1}' } }] }) };
   };
-  const out = await groqChat({ apiKey: 'k', messages: [], json: true, fetchImpl, retries: 2 });
+  const out = await groqChat({ apiKey: 'k', model: 'some-llama', messages: [], json: true, fetchImpl, retries: 2 });
   assert.equal(out, '{"ok":1}');
   assert.equal(n, 2);
   assert.deepEqual(bodies[0].response_format, { type: 'json_object' });
+  assert.equal(bodies[0].reasoning_effort, undefined);
+  const b2 = [];
+  await groqChat({ apiKey: 'k', model: 'openai/gpt-oss-120b', messages: [], maxTokens: 80, retries: 0, fetchImpl: async (_u, i) => { b2.push(JSON.parse(i.body)); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'x' } }] }) }; } });
+  assert.equal(b2[0].reasoning_effort, 'low');
+  assert.equal(b2[0].include_reasoning, false);
+  assert.equal(b2[0].max_completion_tokens, 1580);
 
   let m = 0;
   const bad = async () => {
