@@ -83,9 +83,10 @@ async function run() {
   const pipeline = createPipeline({
     db,
     model,
-    chat: (a) => groqChat({ apiKey, model, ...a }),
+    aeModel: process.env.GROQ_AE_MODEL || null,
+    chat: (a) => groqChat({ apiKey, model, retries: 6, maxWaitSec: 65, ...a }),
   });
-  const judge = (a) => groqChat({ apiKey, model: judgeModel, ...a });
+  const judge = (a) => groqChat({ apiKey, model: judgeModel, retries: 6, maxWaitSec: 65, ...a });
 
   let evalRows = parseCsv(fs.readFileSync(path.join(root, 'eval', 'eval_set.csv'), 'utf8'));
   if (opt('limit')) evalRows = evalRows.slice(0, Number(opt('limit')));
@@ -135,7 +136,7 @@ async function run() {
     });
     const mark = s.type_ok ? 'ok  ' : 'MISS';
     console.log(`${row.id} ${mark} ${row.bucket.padEnd(13)} -> ${result.answer_type.padEnd(12)} ae=${result.ae.flagged ? 'Y' : 'n'}${jc === null ? '' : ` judge=${jc ? 'correct' : 'WRONG'}/${jf ? 'faithful' : 'UNFAITHFUL'}`}`);
-    await sleep(Number(process.env.EVAL_DELAY_MS ?? 1500)); // be gentle with Groq's per-minute limits
+    await sleep(Number(process.env.EVAL_DELAY_MS ?? 20000)); // be gentle with Groq's per-minute limits
   }
 
   const summary = summarize(out.map((r) => ({ ...r, ae_flagged: r.ae_flagged, expect_ae: r.expect_ae })));

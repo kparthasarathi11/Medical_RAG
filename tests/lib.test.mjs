@@ -59,9 +59,21 @@ test('verifyCitations rejects invented quotes, wrong ids, tiny quotes, duplicate
     ],
     chunks,
   );
-  assert.equal(verified.length, 1);
-  assert.equal(rejected, 3);
+  // invented text and the 1-word quote are rejected; a real quote with a wrong id is repaired
+  assert.equal(verified.length, 2);
+  assert.equal(rejected, 2);
   assert.deepEqual(verifyCitations(undefined, chunks), { verified: [], rejected: 0 });
+});
+
+test('verifyCitations: wrong chunk id is repaired, ellipsis fragments work, invented text still fails', () => {
+  const wrongId = verifyCitations([{ chunk_id: 13, quote: 'severe renal impairment (eGFR below 30' }], chunks);
+  assert.equal(wrongId.verified.length, 1);
+  assert.equal(wrongId.verified[0].chunk_id, 12);
+  const ell = verifyCitations([{ chunk_id: 12, quote: 'contraindicated in patients ... Known hypersensitivity' }], chunks);
+  assert.equal(ell.verified.length, 1);
+  const bad = verifyCitations([{ chunk_id: 12, quote: 'contraindicated in patients ... never causes harm to anyone' }], chunks);
+  assert.equal(bad.verified.length, 0);
+  assert.equal(bad.rejected, 1);
 });
 
 test('parseAE: YES/NO, and fail-safe on junk', () => {

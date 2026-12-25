@@ -48,6 +48,14 @@ const good = {
   citations: [{ chunk_id: 7, quote: 'can cause major or fatal bleeding' }],
 };
 
+test('aeModel is used for the safety check only', async () => {
+  const models = [];
+  const db = { async searchChunks() { return [CHUNK]; }, async insertQuestion() { return 'q'; }, async insertSafety() { return 'i'; } };
+  const chat = async ({ json, model }) => { models.push([json ? 'answer' : 'ae', model]); return json ? JSON.stringify(good) : 'NO'; };
+  await createPipeline({ chat, db, model: 'big', aeModel: 'small' }).ask('What is the boxed warning on warfarin?');
+  assert.deepEqual(models.sort(), [['ae', 'small'], ['answer', undefined]]);
+});
+
 test('answered with a verified citation, logged, no AE', async () => {
   const { pipeline, calls } = harness({ answer: good });
   const r = await pipeline.ask('What is the boxed warning on warfarin?');
@@ -211,7 +219,7 @@ test('groq client: retries 429 then succeeds; 400 does not retry; json mode flag
   await groqChat({ apiKey: 'k', model: 'openai/gpt-oss-120b', messages: [], maxTokens: 80, retries: 0, fetchImpl: async (_u, i) => { b2.push(JSON.parse(i.body)); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'x' } }] }) }; } });
   assert.equal(b2[0].reasoning_effort, 'low');
   assert.equal(b2[0].include_reasoning, false);
-  assert.equal(b2[0].max_completion_tokens, 1580);
+  assert.equal(b2[0].max_completion_tokens, 880);
 
   let m = 0;
   const bad = async () => {
