@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 
-// HTTP Basic auth for the safety inbox. Any username, password = ADMIN_PASSWORD.
+// HTTP Basic auth for the safety inbox and the eval runner. Any username, password = ADMIN_PASSWORD.
 // If ADMIN_PASSWORD is not set, the inbox is locked (fail closed).
-export const config = { matcher: ['/safety', '/safety/:path*', '/api/inbox/:path*'] };
+export const config = { matcher: ['/safety', '/safety/:path*', '/api/inbox/:path*', '/evals/run', '/api/evals/:path*'] };
 
 function safeEqual(a, b) {
   if (a.length !== b.length) return false;

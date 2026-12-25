@@ -27,7 +27,7 @@ export default async function EvalsPage() {
     return (
       <>
         <h1>Evals</h1>
-        <p className="meta">No eval run yet. Run <code>npm run evals</code> locally to publish one.</p>
+        <p className="meta">No eval run yet. The site owner can start one from <a href="/evals/run">Run evals</a>.</p>
       </>
     );
   }
@@ -73,6 +73,8 @@ export default async function EvalsPage() {
       {s.judge_human_agreement !== undefined && s.judge_human_agreement !== null && (
         <p className="meta">LLM judge agreed with hand scoring on {s.judge_human_agreement}% of rows.</p>
       )}
+
+      <p className="small"><a href="/evals/run">Run evals (owner only)</a></p>
 
       <h2>Misses ({misses.length})</h2>
       {misses.length === 0 ? (

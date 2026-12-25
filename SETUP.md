@@ -66,7 +66,7 @@ git push -u origin main
 | Name | Value | Notes |
 |---|---|---|
 | `GROQ_API_KEY` | your Groq key | server-side only |
-| `GROQ_MODEL` | `llama-3.3-70b-versatile` | optional, this is the default |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | optional, this is the default |
 | `SUPABASE_URL` | `https://YOUR-PROJECT.supabase.co` | |
 | `SUPABASE_SERVICE_ROLE_KEY` | the service_role key | server-side only. Never prefix with `NEXT_PUBLIC_` |
 | `ADMIN_PASSWORD` | a password you choose | protects `/safety`. If unset, `/safety` is locked |
@@ -75,25 +75,29 @@ git push -u origin main
 
 `GROQ_JUDGE_MODEL` is only used by the eval script on your computer, so it does not need to be on Vercel.
 
-## 7. Run the evals (publishes the /evals page)
+## 7. Run the evals from the website (publishes the /evals page)
 
-Before the first run, look at `eval/eval_set.csv` and edit anything you disagree with. These are your 60 questions and you will be asked about them in interviews. Rows Q31 to Q40 and Q04, Q16, Q20, Q27 depend on what is in the real label text, so check them against your downloaded labels (Q40 is marked VERIFY). Edit before the first scored run, not after.
+Before the first run, read `eval/eval_set.csv` and edit anything you disagree with (on GitHub: open the file, click the pencil, commit). These are your 60 questions and you will be asked about them in interviews. Q31 to Q40 and Q04, Q16, Q20, Q27 depend on what is in the real label text, so check them against your labels (Q40 is marked VERIFY). Edit before the first scored run, not after.
 
-```bash
-npm run evals -- --limit 5     # smoke test first
-npm run evals                  # full run, 60 questions
-```
+Add these on Vercel (Settings > Environment Variables), then redeploy:
 
-`.env.local` needs `GROQ_API_KEY`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. For a fairer judge, set `GROQ_JUDGE_MODEL` to a different model from `GROQ_MODEL`.
+| Name | Value |
+|---|---|
+| `GROQ_AE_MODEL` | `openai/gpt-oss-20b` (safety check on its own model and rate limit) |
+| `GROQ_JUDGE_MODEL` | `openai/gpt-oss-20b` (the grader; a different model from the answer model is fairer) |
 
-The run prints a summary, saves it to Supabase (so `/evals` shows it) and writes `eval/results_<time>.csv`. Then:
+Then open `https://YOUR-SITE.vercel.app/evals/run` (any username, your `ADMIN_PASSWORD`):
 
-1. Score the answerable rows by hand: fill `human_correct` with `true` or `false` in that CSV.
-2. `npm run evals -- --compare eval/results_<time>.csv` shows where the LLM judge and you disagree and stores the agreement figure on `/evals`.
+1. Type `5` in the box and press **Start new run** as a smoke test, or leave it blank for all 60.
+2. Keep the tab open. It runs one question at a time and shows ok, miss or error per row.
+3. **Pause** any time. If rows show `error` (usually a Groq rate limit), press **Retry errors and continue**.
+4. When all rows are done, press **Publish to /evals**. A run with errors is never published unless you choose "Publish anyway".
 
-Groq's free tier has per-minute token limits, so a full run can take 20 to 30 minutes. The script retries automatically. Raise `EVAL_DELAY_MS` if you still see rate-limit errors.
+Groq's free tier has per-minute and per-day limits (the daily cap can be as low as 100 requests per model), so a full run may need to be spread over a day or done on the Developer tier. Check your limits at console.groq.com/settings/limits.
 
 Every time you change a prompt, bump `PROMPT_VERSION` in `lib/config.mjs`, re-run, and keep a table of version and score. That table is your interview story.
+
+Optional, on your own computer: `npm run evals` does the same thing from the command line and also writes a CSV for hand scoring (fill `human_correct`, then `npm run evals -- --compare <file>`).
 
 ## Troubleshooting
 

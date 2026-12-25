@@ -6,7 +6,7 @@ import { buildSearchQuery } from '../lib/query.mjs';
 import { verifyCitations } from '../lib/citations.mjs';
 import { parseAE } from '../lib/prompts.mjs';
 import { parseCsv, toCsv } from '../lib/csv.mjs';
-import { scoreRow, summarize } from '../lib/scoring.mjs';
+import { scoreRow, summarize, rowFromCsv } from '../lib/scoring.mjs';
 
 test('detectDrugs: generic, brand, case, multiple, none', () => {
   assert.deepEqual(detectDrugs('Can LIPITOR be taken with grapefruit?').map((d) => d.name), ['Atorvastatin']);
@@ -128,4 +128,17 @@ test('scoreRow + summarize', () => {
   assert.equal(s.bars.ae_recall.met, false);
   assert.equal(s.bars.refusal.met, true);
   assert.equal(summarize(rows.map((r) => ({ ...r, judge_correct: null, judge_faithful: null }))).bars.faithfulness.met, null);
+});
+
+test('rowFromCsv: reuses answered rows, skips errored ones', () => {
+  const ev = { id: 'Q01', bucket: 'answerable', question: 'q', expect_ae: 'false' };
+  assert.equal(rowFromCsv({ answer_type: 'error' }, ev), null);
+  assert.equal(rowFromCsv({ answer_type: '' }, ev), null);
+  const r = rowFromCsv({ answer_type: 'answered', answer: 'a', ae_flagged: 'false', type_ok: 'true', section_ok: 'true', judge_correct: 'true', judge_faithful: '', judge_reason: '' }, ev);
+  assert.equal(r.eval_id, 'Q01');
+  assert.equal(r.type_ok, true);
+  assert.equal(r.ae_flagged, false);
+  assert.equal(r.judge_correct, true);
+  assert.equal(r.judge_faithful, null);
+  assert.equal(r.expect_ae, 'false');
 });

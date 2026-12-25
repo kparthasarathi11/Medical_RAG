@@ -6,6 +6,7 @@
 //   npm run evals -- --limit 10        # first 10 questions only
 //   npm run evals -- --no-judge        # skip the LLM judge (deterministic checks only)
 //   npm run evals -- --no-save         # don't write to Supabase, just print + write the CSV
+//   npm run evals -- --resume eval/results_<time>.csv   # reuse answered rows, redo only the errored ones
 //   npm run evals -- --compare eval/results_<timestamp>.csv   # judge vs your hand scores
 //
 // Eval traffic is NOT written to questions_log or the safety inbox (persist: false).
@@ -17,9 +18,8 @@ import { parseCsv, toCsv } from '../lib/csv.mjs';
 import { createDb } from '../lib/supabase.mjs';
 import { groqChat } from '../lib/groq.mjs';
 import { createPipeline } from '../lib/pipeline.mjs';
-import { parseJsonLoose } from '../lib/json.mjs';
-import { judgeMessages } from '../lib/prompts.mjs';
-import { scoreRow, summarize } from '../lib/scoring.mjs';
+import { evaluateRow } from '../lib/evalrun.mjs';
+import { summarize, rowFromCsv } from '../lib/scoring.mjs';
 import { DEFAULT_MODEL, PROMPT_VERSION } from '../lib/config.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -92,48 +92,27 @@ async function run() {
   if (opt('limit')) evalRows = evalRows.slice(0, Number(opt('limit')));
   console.log(`Running ${evalRows.length} questions · model ${model} · judge ${useJudge ? judgeModel : 'off'} · prompt ${PROMPT_VERSION}\n`);
 
+  const done = new Map();
+  if (opt('resume')) {
+    for (const r of parseCsv(fs.readFileSync(path.resolve(opt('resume')), 'utf8'))) done.set(r.eval_id, r);
+    console.log(`Resuming: reusing answered rows from ${opt('resume')}\n`);
+  }
+
   const out = [];
   for (const row of evalRows) {
-    let result;
-    try {
-      result = await pipeline.ask(row.question, { persist: false, returnChunks: true });
-    } catch (e) {
-      console.log(`${row.id} ERROR ${e.message}`);
-      out.push({ ...row, eval_id: row.id, answer_type: 'error', answer: String(e.message), ae_flagged: false, type_ok: false, section_ok: false, judge_correct: null, judge_faithful: null, judge_reason: '', citations_rejected: 0 });
+    const reused = done.has(row.id) ? rowFromCsv(done.get(row.id), row) : null;
+    if (reused) {
+      out.push(reused);
+      console.log(`${row.id} reused from previous run`);
       continue;
     }
-    const s = scoreRow(row, result);
-    let jc = null;
-    let jf = null;
-    let jr = '';
-    if (useJudge && row.bucket === 'answerable') {
-      try {
-        const raw = await judge({
-          messages: judgeMessages({ question: row.question, expected: row.expected_behaviour, answer: result.answer, chunks: result._chunks ?? [] }),
-          json: true,
-          maxTokens: 200,
-        });
-        const j = parseJsonLoose(raw);
-        jc = Boolean(j.correct);
-        jf = Boolean(j.faithful);
-        jr = String(j.reason ?? '').slice(0, 300);
-      } catch (e) {
-        jr = `judge failed: ${e.message}`.slice(0, 300);
-      }
-    }
-    out.push({
-      ...row,
-      eval_id: row.id,
-      answer_type: result.answer_type,
-      answer: result.answer,
-      ae_flagged: result.ae.flagged,
-      type_ok: s.type_ok,
-      section_ok: s.section_ok,
-      judge_correct: jc,
-      judge_faithful: jf,
-      judge_reason: jr,
-      citations_rejected: result.citations_rejected,
-    });
+    const r = await evaluateRow({ row, pipeline, judge: useJudge ? judge : null });
+    out.push(r);
+    const s = { type_ok: r.type_ok };
+    const result = { answer_type: r.answer_type, ae: { flagged: r.ae_flagged } };
+    const jc = r.judge_correct;
+    const jf = r.judge_faithful;
+    if (r.answer_type === 'error') console.log(`${row.id} ERROR ${r.answer}`);
     const mark = s.type_ok ? 'ok  ' : 'MISS';
     console.log(`${row.id} ${mark} ${row.bucket.padEnd(13)} -> ${result.answer_type.padEnd(12)} ae=${result.ae.flagged ? 'Y' : 'n'}${jc === null ? '' : ` judge=${jc ? 'correct' : 'WRONG'}/${jf ? 'faithful' : 'UNFAITHFUL'}`}`);
     await sleep(Number(process.env.EVAL_DELAY_MS ?? 20000)); // be gentle with Groq's per-minute limits
@@ -143,8 +122,13 @@ async function run() {
   console.log('\n=== Summary ===');
   console.log(JSON.stringify(summary, null, 2));
 
+  const errored = out.filter((r) => r.answer_type === 'error').map((r) => r.eval_id);
+  if (errored.length && !flag('save-with-errors')) {
+    console.log(`\n${errored.length} question(s) errored (${errored.join(', ')}), so this run was NOT published to /evals.`);
+    console.log('Usually a Groq rate limit. Wait, then re-run with --resume <this results csv> to redo only those.');
+  }
   let runId = '';
-  if (save) {
+  if (save && (errored.length === 0 || flag('save-with-errors'))) {
     await db.upsertEvalSet(evalRows.map((r) => ({ id: r.id, bucket: r.bucket, question: r.question, expected_behaviour: r.expected_behaviour, expected_drug: r.expected_drug || null, expected_section: r.expected_section || null, expect_ae: String(r.expect_ae).toLowerCase() === 'true' })));
     runId = await db.insertEvalRun({ model, judge_model: useJudge ? judgeModel : null, prompt_version: PROMPT_VERSION, n_questions: out.length, summary });
     await db.insertEvalResults(
