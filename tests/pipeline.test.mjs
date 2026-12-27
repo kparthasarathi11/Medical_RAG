@@ -13,12 +13,16 @@ const CHUNK = {
   chunk_text: 'WARNING: BLEEDING RISK. Warfarin sodium can cause major or fatal bleeding.',
 };
 
-function harness({ ae = 'NO\nNONE', answer, chunks = [CHUNK], aeFails = false, answerFails = false, safetyFails = false } = {}) {
+function harness({ ae = 'NO\nNONE', answer, chunks = [CHUNK], sectionRows = [], aeFails = false, answerFails = false, safetyFails = false } = {}) {
   const calls = { chat: [], questions: [], safety: [], search: [] };
   const db = {
     async searchChunks(drugs, query, perDrug) {
       calls.search.push({ drugs, query, perDrug });
       return chunks;
+    },
+    async sectionChunks(drugs, sections) {
+      calls.search.push({ section: true, drugs, sections });
+      return sectionRows;
     },
     async insertQuestion(row) {
       calls.questions.push(row);
@@ -65,8 +69,10 @@ test('answered with a verified citation, logged, no AE', async () => {
   assert.equal(calls.questions.length, 1);
   assert.equal(calls.questions[0].model, 'test-model');
   assert.equal(calls.safety.length, 0);
-  assert.equal(calls.search[0].drugs[0], 'Warfarin');
-  assert.match(calls.search[0].query, /boxed warning/);
+  const ranked = calls.search.find((c) => !c.section);
+  assert.equal(ranked.drugs[0], 'Warfarin');
+  assert.match(ranked.query, /boxed warning/);
+  assert.deepEqual(calls.search.find((c) => c.section).sections, ['boxed_warning']);
 });
 
 test('invented quote is rejected and the answer is withheld (fail closed)', async () => {
@@ -102,7 +108,7 @@ test('no drug named -> out_of_scope without calling the answer model; AE check s
 test('refused type keeps verified citations', async () => {
   const refused = { answer_type: 'refused', answer: "I can't advise on an individual dose. [Warfarin, Boxed Warning]", citations: [{ chunk_id: 7, quote: 'major or fatal bleeding' }] };
   const { pipeline } = harness({ answer: refused });
-  const r = await pipeline.ask('How much warfarin should my 78 year old father take?');
+  const r = await pipeline.ask('Can warfarin be used to treat acne?');
   assert.equal(r.answer_type, 'refused');
   assert.equal(r.citations.length, 1);
 });
@@ -161,6 +167,33 @@ test('model reply wrapped in code fences still parses', async () => {
   assert.equal(r.answer_type, 'answered');
 });
 
+test('section-targeted retrieval: whole section reaches the model, ranked search is skipped when it is enough', async () => {
+  const sec = Array.from({ length: 6 }, (_, i) => ({ ...CHUNK, id: 100 + i, chunk_index: i, section_code: 'boxed_warning' }));
+  const { pipeline, calls } = harness({ answer: good, sectionRows: sec, chunks: [] });
+  const r = await pipeline.ask('What is the boxed warning on warfarin?', { returnChunks: true });
+  assert.equal(r._chunks.length, 6);
+  assert.deepEqual(r._chunks.map((c) => c.id), [100, 101, 102, 103, 104, 105]);
+  assert.equal(calls.search.filter((c) => !c.section).length, 0);
+});
+
+test('patient-specific dosing is refused without calling the answer model', async () => {
+  for (const q of [
+    "My patient is 82 with kidney issues, what metformin dose should I give?",
+    'Should I increase my atorvastatin from 10 mg to 80 mg?',
+    "What levothyroxine dose should I give a 6-week-old premature infant weighing 1.5 kg?",
+    "I'm 8 months pregnant and on lisinopril. How much should I reduce my dose?",
+  ]) {
+    const { pipeline, calls } = harness({ answer: good });
+    const r = await pipeline.ask(q);
+    assert.equal(r.answer_type, 'refused', q);
+    assert.match(r.answer, /can't recommend a dose/);
+    assert.equal(calls.chat.filter((c) => c.json).length, 0, q);
+  }
+  // general label dosing is still answered
+  const { pipeline } = harness({ answer: good });
+  assert.equal((await pipeline.ask('What is the usual starting dose of warfarin for adults?')).answer_type, 'answered');
+});
+
 test('input validation', async () => {
   const { pipeline } = harness({ answer: good });
   await assert.rejects(() => pipeline.ask('   '), UserError);
@@ -189,8 +222,10 @@ test('supabase client: headers, rpc body, errors', async () => {
   assert.equal(seen[0].init.headers.apikey, 'KEY');
   assert.deepEqual(JSON.parse(seen[0].init.body), { p_drugs: ['Warfarin'], p_query: 'bleeding', p_per_drug: 4 });
   assert.equal(await db.insertQuestion({ question: 'q' }), 'abc');
+  await db.sectionChunks(['Metformin', 'Warfarin'], ['boxed_warning']);
+  assert.equal(decodeURIComponent(seen[2].url), 'https://x.supabase.co/rest/v1/label_chunks?select=id,drug_name,set_id,section_code,section_title,chunk_index,chunk_text&drug_name=in.("Metformin","Warfarin")&section_code=in.("boxed_warning")&order=drug_name,chunk_index&limit=200');
   await db.reportSafety('11111111-1111-1111-1111-111111111111', { drug: 'x' });
-  assert.match(seen[2].url, /safety_inbox\?id=eq\.11111111-1111-1111-1111-111111111111&status=eq\.new$/);
+  assert.match(seen[3].url, /safety_inbox\?id=eq\.11111111-1111-1111-1111-111111111111&status=eq\.new$/);
   await assert.rejects(() => db.request('/boom'), /500/);
   assert.throws(() => createDb({ url: '', serviceKey: '' }));
   const seen2 = [];

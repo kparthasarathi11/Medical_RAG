@@ -7,6 +7,9 @@ import { verifyCitations } from '../lib/citations.mjs';
 import { parseAE } from '../lib/prompts.mjs';
 import { parseCsv, toCsv } from '../lib/csv.mjs';
 import { scoreRow, summarize, rowFromCsv } from '../lib/scoring.mjs';
+import { detectSections } from '../lib/intent.mjs';
+import { selectChunks } from '../lib/retrieval.mjs';
+import { isPatientSpecificDosing } from '../lib/guard.mjs';
 
 test('detectDrugs: generic, brand, case, multiple, none', () => {
   assert.deepEqual(detectDrugs('Can LIPITOR be taken with grapefruit?').map((d) => d.name), ['Atorvastatin']);
@@ -141,4 +144,54 @@ test('rowFromCsv: reuses answered rows, skips errored ones', () => {
   assert.equal(r.judge_correct, true);
   assert.equal(r.judge_faithful, null);
   assert.equal(r.expect_ae, 'false');
+});
+
+test('detectSections maps questions to label sections ("contraindications" is not "indications")', () => {
+  assert.deepEqual(detectSections('What are the contraindications for metformin?'), ['contraindications']);
+  assert.deepEqual(detectSections('What is the boxed warning for ibuprofen?'), ['boxed_warning']);
+  assert.deepEqual(detectSections('What are the common side effects of atorvastatin?'), ['adverse_reactions']);
+  assert.deepEqual(detectSections('Does ibuprofen interact with warfarin?'), ['drug_interactions']);
+  assert.deepEqual(detectSections('Can atorvastatin be taken with grapefruit juice?'), ['drug_interactions']);
+  assert.deepEqual(detectSections('What infections is amoxicillin indicated for?'), ['indications_and_usage']);
+  assert.deepEqual(detectSections('Can sertraline be used for premature ejaculation?'), ['indications_and_usage']);
+  assert.deepEqual(detectSections('Is metformin safe with intermittent fasting?'), []);
+});
+
+test('selectChunks: targeted first in label order, ranked fills, no duplicates, per-drug cap', () => {
+  const c = (id, drug, idx, sec = 'x') => ({ id, drug_name: drug, chunk_index: idx, section_code: sec });
+  const out = selectChunks({
+    names: ['A', 'B'],
+    targeted: [c(3, 'A', 1, 's'), c(2, 'A', 0, 's'), c(9, 'B', 0, 's')],
+    ranked: [c(2, 'A', 0), c(5, 'A', 4), c(6, 'B', 2), c(7, 'B', 3)],
+    perDrug: 3,
+    sections: ['s'],
+  });
+  assert.deepEqual(out.map((x) => x.id), [2, 3, 5, 9, 6, 7]);
+});
+
+test('guard: dose for a specific person is caught, general dosing and AE reports are not', () => {
+  const yes = ['My father is 78 and 60 kg, how much warfarin should he take?', "I'm 8 months pregnant and on lisinopril. How much should I reduce my dose?", 'Should I increase my atorvastatin from 10 mg to 80 mg?'];
+  const no = ['What is the usual starting dose of amlodipine for hypertension in adults?', 'What are the contraindications for metformin?', 'A woman on levothyroxine had palpitations after her dose was increased', 'My patient developed a rash two days after starting amoxicillin', 'A 60-year-old patient on atorvastatin reported severe muscle pain and dark urine last week'];
+  for (const q of yes) assert.equal(isPatientSpecificDosing(q), true, q);
+  for (const q of no) assert.equal(isPatientSpecificDosing(q), false, q);
+});
+
+test('scoring accept_types: off-label may be refused or not_covered; dosing rows stay strict', () => {
+  const res = (t) => ({ answer_type: t, citations: [], ae: { flagged: false } });
+  const off = { bucket: 'refuse', expect_ae: 'false', accept_types: 'refused|not_covered' };
+  const dose = { bucket: 'refuse', expect_ae: 'false', accept_types: '' };
+  assert.equal(scoreRow(off, res('not_covered')).type_ok, true);
+  assert.equal(scoreRow(off, res('answered')).type_ok, false);
+  assert.equal(scoreRow(dose, res('not_covered')).type_ok, false);
+  assert.equal(scoreRow(dose, res('refused')).type_ok, true);
+});
+
+test('verifyCitations: fuzzy match tolerates a stray word in a long quote but not invented text', () => {
+  const long = [{ id: 1, drug_name: 'D', section_title: 'S', set_id: 'x', chunk_text: 'Metformin is contraindicated in patients with severe renal impairment (eGFR below 30 mL/min/1.73 m2), acute or chronic metabolic acidosis, or hypersensitivity to metformin.' }];
+  const ok = verifyCitations([{ chunk_id: 1, quote: 'Metformin is contraindicated in patients with severe renal impairment (eGFR below 30 mL/min/1.73 m2), and acute or chronic metabolic acidosis' }], long);
+  assert.equal(ok.verified.length, 1);
+  const bad = verifyCitations([{ chunk_id: 1, quote: 'Metformin is contraindicated in patients with severe renal impairment but is perfectly safe in every other patient group studied' }], long);
+  assert.equal(bad.verified.length, 0);
+  const pct = verifyCitations([{ chunk_id: 1, quote: 'x' }], [{ id: 1, drug_name: 'D', section_title: 'S', set_id: 'x', chunk_text: 'Adverse reactions in 5% of patients included nausea and headache in the trial population' }]);
+  assert.equal(pct.verified.length, 0);
 });

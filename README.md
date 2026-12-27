@@ -26,7 +26,7 @@ question
         ─► server checks every quote exists in the excerpt ─► answer card
 ```
 
-Stack: Next.js on Vercel, Supabase Postgres (full-text search), Groq (`llama-3.3-70b-versatile`). Labels come from openFDA, chunked by label section so a citation always points to a real heading.
+Stack: Next.js on Vercel, Supabase Postgres (full-text search), Groq (`openai/gpt-oss-120b`). Labels come from openFDA, chunked by label section so a citation always points to a real heading.
 
 ## How I evaluated it
 
@@ -39,6 +39,8 @@ Stack: Next.js on Vercel, Supabase Postgres (full-text search), Groq (`llama-3.3
 | Refusals | 100% | `<x>%` |
 | Adverse event recall | 100% | `<x> of 10` |
 
+Each published run is kept on the Evals page with change arrows between runs (v1 to v2 and so on). Every change made after seeing a result is logged in [eval/CHANGELOG.md](eval/CHANGELOG.md).
+
 Judge vs hand scoring agreement: `<x>%`. What missed and why: `<2 or 3 lines>`.
 
 ## Decisions I made
@@ -47,6 +49,8 @@ Judge vs hand scoring agreement: `<x>%`. What missed and why: `<2 or 3 lines>`.
 2. **A citation only counts if its quote is found in the retrieved text; otherwise the answer is withheld.** This turns "cite your sources" from a prompt request into a check. Cost: some correct answers get downgraded when the model paraphrases a quote. Rejected: trusting the model's citations.
 3. **Keyword (full-text) retrieval filtered by drug, not embeddings.** There are 10 drugs and labels use consistent section names, so exact section titles matter more than semantic similarity, and it needs no embedding service. Rejected: pgvector. Revisit when the corpus grows.
 4. **Fail closed.** If the adverse event check or the database write fails, the user gets an error, not an answer.
+5. **A rule-based guard, not only a prompt, refuses dose requests about a specific person.** The first eval run showed the model answering 3 individual dosing questions despite the prompt. A deterministic check before the model call can't be talked around. Cost: it can over-refuse, which is the safe direction.
+6. **Questions that target a label section fetch the whole section.** Keyword ranking alone missed or half-answered long sections. Cost: slightly more tokens per question.
 
 ## Known limits
 
