@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { detectDrugs, stripDrugNames, DRUGS } from '../lib/drugs.mjs';
+const ALL_DRUGS = DRUGS;
 import { buildSearchQuery } from '../lib/query.mjs';
 import { verifyCitations } from '../lib/citations.mjs';
 import { parseAE } from '../lib/prompts.mjs';
 import { parseCsv, toCsv } from '../lib/csv.mjs';
 import { scoreRow, summarize, rowFromCsv } from '../lib/scoring.mjs';
 import { detectSections } from '../lib/intent.mjs';
-import { selectChunks } from '../lib/retrieval.mjs';
+import { selectChunks, makeScorer, contentTerms } from '../lib/retrieval.mjs';
 import { isPatientSpecificDosing } from '../lib/guard.mjs';
 
 test('detectDrugs: generic, brand, case, multiple, none', () => {
@@ -148,10 +149,10 @@ test('rowFromCsv: reuses answered rows, skips errored ones', () => {
 
 test('detectSections maps questions to label sections ("contraindications" is not "indications")', () => {
   assert.deepEqual(detectSections('What are the contraindications for metformin?'), ['contraindications']);
-  assert.deepEqual(detectSections('What is the boxed warning for ibuprofen?'), ['boxed_warning']);
+  assert.deepEqual(detectSections('What is the boxed warning for ibuprofen?'), ['boxed_warning', 'warnings_and_cautions', 'warnings']);
   assert.deepEqual(detectSections('What are the common side effects of atorvastatin?'), ['adverse_reactions']);
-  assert.deepEqual(detectSections('Does ibuprofen interact with warfarin?'), ['drug_interactions']);
-  assert.deepEqual(detectSections('Can atorvastatin be taken with grapefruit juice?'), ['drug_interactions']);
+  assert.deepEqual(detectSections('Does ibuprofen interact with warfarin?'), ['drug_interactions', 'contraindications']);
+  assert.deepEqual(detectSections('Can atorvastatin be taken with grapefruit juice?'), ['drug_interactions', 'contraindications']);
   assert.deepEqual(detectSections('What infections is amoxicillin indicated for?'), ['indications_and_usage']);
   assert.deepEqual(detectSections('Can sertraline be used for premature ejaculation?'), ['indications_and_usage']);
   assert.deepEqual(detectSections('Is metformin safe with intermittent fasting?'), []);
@@ -195,3 +196,29 @@ test('verifyCitations: fuzzy match tolerates a stray word in a long quote but no
   const pct = verifyCitations([{ chunk_id: 1, quote: 'x' }], [{ id: 1, drug_name: 'D', section_title: 'S', set_id: 'x', chunk_text: 'Adverse reactions in 5% of patients included nausea and headache in the trial population' }]);
   assert.equal(pct.verified.length, 0);
 });
+
+test('contentTerms keeps distinctive words only', () => {
+  assert.deepEqual(contentTerms('Can atorvastatin be taken with grapefruit juice?'), ['grapefruit', 'juice']);
+  assert.deepEqual(contentTerms('What are the contraindications for metformin?'), []);
+  assert.ok(contentTerms('Can sertraline be taken with MAOIs?').includes('maois'.replace(/s$/, '')));
+});
+
+test('scorer: the grapefruit chunk beats earlier chunks of a long section; other-drug mentions rank first', () => {
+  const mk = (id, drug, idx, text) => ({ id, drug_name: drug, chunk_index: idx, section_code: 'drug_interactions', chunk_text: text });
+  const atorva = DRUGS_FOR_TEST('Atorvastatin');
+  const chunks = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => mk(i + 1, 'Atorvastatin', i, i === 7 ? 'Grapefruit juice raises atorvastatin levels.' : `Other interaction text ${i}`));
+  const score = makeScorer('Can atorvastatin be taken with grapefruit juice?', atorva);
+  const out = selectChunks({ names: ['Atorvastatin'], targeted: chunks, perDrug: 6, sections: ['drug_interactions'], score });
+  assert.equal(out[0].id, 8); // chunk index 7 comes first
+  assert.equal(out.length, 6);
+
+  const both = [DRUGS_FOR_TEST('Ibuprofen')[0], DRUGS_FOR_TEST('Warfarin')[0]];
+  const wChunks = [mk(20, 'Warfarin', 0, 'Antibiotics and antifungals alter INR.'), mk(21, 'Warfarin', 1, 'Aspirin and other NSAIDs increase bleeding risk.')];
+  const s2 = makeScorer('Does ibuprofen interact with warfarin?', both);
+  const out2 = selectChunks({ names: ['Warfarin'], targeted: wChunks, perDrug: 1, sections: ['drug_interactions'], score: s2 });
+  assert.equal(out2[0].id, 21); // mentions an NSAID (ibuprofen's class) so it is kept over label order
+});
+
+function DRUGS_FOR_TEST(...names) {
+  return names.map((n) => ALL_DRUGS.find((d) => d.name === n));
+}

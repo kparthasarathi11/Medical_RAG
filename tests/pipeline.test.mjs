@@ -72,7 +72,7 @@ test('answered with a verified citation, logged, no AE', async () => {
   const ranked = calls.search.find((c) => !c.section);
   assert.equal(ranked.drugs[0], 'Warfarin');
   assert.match(ranked.query, /boxed warning/);
-  assert.deepEqual(calls.search.find((c) => c.section).sections, ['boxed_warning']);
+  assert.deepEqual(calls.search.find((c) => c.section).sections, ['boxed_warning', 'warnings_and_cautions', 'warnings']);
 });
 
 test('invented quote is rejected and the answer is withheld (fail closed)', async () => {
