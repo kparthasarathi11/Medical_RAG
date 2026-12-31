@@ -222,3 +222,10 @@ test('scorer: the grapefruit chunk beats earlier chunks of a long section; other
 function DRUGS_FOR_TEST(...names) {
   return names.map((n) => ALL_DRUGS.find((d) => d.name === n));
 }
+
+test('common-side-effect questions prefer chunks with incidence figures', () => {
+  const score = makeScorer('What are the common side effects of ibuprofen?', [ALL_DRUGS.find((d) => d.slug === 'ibuprofen')]);
+  const rare = { drug_name: 'Ibuprofen', chunk_text: 'Rare reports of anaphylaxis were received.' };
+  const freq = { drug_name: 'Ibuprofen', chunk_text: 'Incidence greater than 1%: nausea 3-9%, heartburn.' };
+  assert.ok(score(freq) > score(rare));
+});
